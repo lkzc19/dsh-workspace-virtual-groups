@@ -38,8 +38,10 @@ describe('i18n', () => {
     const dispose = installMessages(locale.face)
     try {
       expect(t('menu.addGroup')).toBe('添加分组')
+      expect(t('menu.reassignVirtualWorkspace')).toBe('重新分配虚拟工作区')
       locale.setLocale('en')
       expect(t('menu.addGroup')).toBe('Add group')
+      expect(t('menu.reassignVirtualWorkspace')).toBe('Reassign virtual workspace')
       locale.setLocale('zh')
       expect(t('menu.addGroup')).toBe('添加分组')
     } finally {

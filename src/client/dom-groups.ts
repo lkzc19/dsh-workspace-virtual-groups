@@ -4,12 +4,13 @@
  * 官方 `@deepseek-ai/dsh-client-ui-workspace` 浏览器完全保持原样：行标记、
  * 图标、悬停操作、搜索、键盘处理、视图选项，都还是用户熟悉的那一套。本模块
  * 只做两件事——用 CSS `order` 重排官方的工作区 section，并在它们之间插入分组
- * 标题。不克隆、不替换、也不改写任何官方行的样式。
+ * 标题。工作区子树整体加上分组缩进，不改动官方 section 之间的相对缩进。
  *
  * 分组叠加层与宿主侧提供的是同一份：手动分组和每个工作区的归属都持久化在
  * `$DSH_HOME/workspace-virtual-groups.manual.json`。
  */
 import type { ManualGroups } from '../core/types.ts'
+import type { ContextMenus, MenuAction } from '@deepseek-ai/dsh-client-ui-context-menu/client'
 import { DEFAULT_GROUP } from '../core/types.ts'
 import {
   applyGroupMove,
@@ -101,11 +102,20 @@ function writeCollapsed(collapsed: ReadonlySet<string>): void {
 export function mountWorkspaceVirtualGroups(ctx: {
   workspaces: {
     create(input: { path: string }): Promise<{ workspaceId: string }>
+    list: {
+      getSnapshot(): {
+        items: readonly {
+          workspaceId: string
+          sessionIds: readonly string[]
+        }[]
+      }
+    }
   }
   uiWorkspace: {
     pickDirectory(): Promise<string | null>
     startSession(workspaceId?: string): void
   }
+  contextMenus: ContextMenus
   /** 界面文案跟随 DSH 当前语言。 */
   locale: LocaleFace
 }): () => void {
@@ -130,10 +140,6 @@ export function mountWorkspaceVirtualGroups(ctx: {
   let saveQueue: Promise<void> = Promise.resolve()
   const groupedHeaders = new Map<string, HTMLElement>()
   const collapsed = readCollapsed()
-  /** 本层改动某个 section 之前，官方的 `--dsh-workspace-indent` 值。 */
-  const originalIndent = new WeakMap<HTMLElement, string>()
-  /** 本层最近一次写入该 section 的缩进值（按嵌套深度区分）。 */
-  const writtenIndent = new WeakMap<HTMLElement, string>()
 
   const viewOptionsHost = {
     mode: (): 'virtual' | 'official' => viewMode,
@@ -194,20 +200,10 @@ export function mountWorkspaceVirtualGroups(ctx: {
   }
 
   function clearSections(target: HTMLElement): void {
-    for (const section of sectionsOf(target)) {
+    for (const section of target.querySelectorAll<HTMLElement>(':scope > [data-wvg-indent]')) {
       section.style.order = ''
       resetVisibility(section)
-      const original = originalIndent.get(section)
-      // 只有缩进仍是本层写进去的那个值时才还原。如果期间官方树形视图改过它，
-      // 就保留官方的值，不能还原成分组之前的值。
-      const written = writtenIndent.get(section)
-      if (original !== undefined && written !== undefined
-        && section.style.getPropertyValue('--dsh-workspace-indent') === written) {
-        if (original === '') section.style.removeProperty('--dsh-workspace-indent')
-        else section.style.setProperty('--dsh-workspace-indent', original)
-      }
-      originalIndent.delete(section)
-      writtenIndent.delete(section)
+      section.style.removeProperty('--wvg-group-indent')
       delete section.dataset.wvgIndent
     }
   }
@@ -343,23 +339,9 @@ export function mountWorkspaceVirtualGroups(ctx: {
       cleanupList()
       return
     }
-    // 官方的「按工作区树」模式按路径嵌套项目；把它拍平成虚拟分组会毁掉这层
-    // 层级，所以原样放过。覆盖缩进前先记下官方值；section 会跨渲染复用，
-    // 因此用 WeakMap 按元素保存原始值。
-    for (const section of sections) {
-      if (!originalIndent.has(section)) originalIndent.set(section, section.style.getPropertyValue('--dsh-workspace-indent'))
-    }
-    const inOfficialTree = sections.some((section) => {
-      const original = originalIndent.get(section) ?? ''
-      if (Number.parseFloat(original) > 0) return true
-      // 复用的节点若行内缩进已不等于本层写的值，说明两次协调之间官方树形视图
-      // 改过它。
-      const written = writtenIndent.get(section)
-      return section.dataset.wvgIndent === '1'
-        && written !== undefined
-        && section.style.getPropertyValue('--dsh-workspace-indent') !== written
-    })
-    if (inOfficialTree) {
+    // 嵌在 section 内的子工作区随父级一起移动。若官方把不同深度的 section
+    // 平铺为列表的直接子级，重排会拆散子树，此时仍保留官方布局。
+    if (sections.some(section => Number.parseFloat(section.style.getPropertyValue('--dsh-workspace-indent')) > 0)) {
       cleanupList()
       return
     }
@@ -416,9 +398,7 @@ export function mountWorkspaceVirtualGroups(ctx: {
           element: section,
           visible: !hiddenUnderCollapsed(groupKey) && !collapsed.has(groupKey),
         })
-        const indent = `${PROJECT_INDENT_START + depth * INDENT_STEP}px`
-        setStyle(section, '--dsh-workspace-indent', indent)
-        writtenIndent.set(section, indent)
+        setStyle(section, '--wvg-group-indent', `${PROJECT_INDENT_START + depth * INDENT_STEP}px`)
         if (section.dataset.wvgIndent !== '1') section.dataset.wvgIndent = '1'
       },
     })
@@ -590,6 +570,30 @@ export function mountWorkspaceVirtualGroups(ctx: {
     }
   }
 
+  /** 为工作区菜单提供虚拟分组选择。 */
+  const disposeWorkspaceMenu = ctx.contextMenus.register({
+    id: 'workspace-virtual-groups.reassign',
+    target: 'workspace',
+    order: 500,
+    resolve: (target): readonly MenuAction[] => {
+      if (!loaded) return []
+      const current = resolveCategory(manual, target.workspaceId)
+      const destinations = displayCategoryKeys(manual)
+      if (destinations.length === 0) return []
+      return [{
+        id: 'reassign-virtual-workspace',
+        label: t('menu.reassignVirtualWorkspace'),
+        separatorBefore: true,
+        children: destinations.map((key, index) => ({
+          id: `virtual-workspace-${index}`,
+          label: groupLabel(key),
+          disabled: key === current,
+          run: () => moveToGroup(target.workspaceId, key),
+        })),
+      }]
+    },
+  })
+
   /** 串行化叠加层写入，避免两次快速拖拽互相覆盖。 */
   function persist(next: NormalizedManual): Promise<void> {
     const run = saveQueue.then(async () => {
@@ -720,6 +724,7 @@ export function mountWorkspaceVirtualGroups(ctx: {
     document.removeEventListener('dragend', onDocumentDragEnd, true)
     if (frame !== 0) window.cancelAnimationFrame(frame)
     disposeToast()
+    disposeWorkspaceMenu()
     closeMenu()
     closeViewOptions()
     closeModal()

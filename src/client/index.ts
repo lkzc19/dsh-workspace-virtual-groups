@@ -9,10 +9,11 @@ import type { ClientContext } from '@deepseek-ai/dsh-client-runtime/client'
 // 仅类型的服务合并：Workspace 控制器，以及负责目录选择与会话创建的导航面。
 import type {} from '@deepseek-ai/dsh-api-workspace-controller/client'
 import type {} from '@deepseek-ai/dsh-client-ui-workspace/client'
+import type {} from '@deepseek-ai/dsh-client-ui-context-menu/client'
 import { mountWorkspaceVirtualGroups } from './dom-groups.ts'
 
-/** 必需服务：Workspace 控制器、导航面，以及界面文案的 locale 服务。 */
-export const inject = ['workspaces', 'uiWorkspace', 'locale']
+/** 必需服务：Workspace 控制器、导航面、右键菜单，以及界面文案的 locale 服务。 */
+export const inject = ['workspaces', 'uiWorkspace', 'locale', 'contextMenus']
 
 /** 挂载分组层，并随客户端 fiber 一同卸载。 */
 export function apply(ctx: ClientContext): void {

@@ -1,0 +1,54 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Workspace tree indentation</title>
+<!-- npm run build 后用浏览器打开；需要真实的 CSS 变量继承和 calc() 计算。 -->
+<style>
+  [data-row-key] { padding-inline-start: var(--dsh-workspace-indent, 0px); }
+</style>
+<div role="tree">
+  <div style="--dsh-workspace-indent: 0px">
+    <div data-row-key="workspace:parent">Parent</div>
+    <div role="group">
+      <div style="--dsh-workspace-indent: 12px">
+        <div data-row-key="workspace:child">Child</div>
+        <div role="group">
+          <div style="--dsh-workspace-indent: 24px">
+            <div data-row-key="workspace:leaf">Grandchild</div>
+            <div data-row-key="session:leaf">Session</div>
+          </div>
+        </div>
+        <button data-row-key="overflow:child">More</button>
+      </div>
+    </div>
+  </div>
+</div>
+<output>Waiting for the client bundle…</output>
+<script>
+  const tree = document.querySelector('[role="tree"]')
+  const measure = () => Array.from(tree.querySelectorAll('[data-row-key]'),
+    row => parseFloat(getComputedStyle(row).paddingInlineStart))
+  const native = measure()
+  let dispose
+  // 无头浏览器的虚拟时钟不一定触发绘制帧，改用同一时钟上的任务调度渲染。
+  window.requestAnimationFrame = callback => setTimeout(() => callback(performance.now()), 0)
+  window.cancelAnimationFrame = clearTimeout
+  window.fetch = async () => Response.json({
+    categories: ['Work', 'Projects'], parents: { Projects: 'Work' }, assignments: { parent: 'Projects' },
+  })
+  window.__ModuleLoader__ = { load: ({ factory }) => factory().apply({
+    effect: start => { dispose = start() },
+    contextMenus: { register: () => () => {} },
+    locale: { register: () => () => {}, subscribe: () => () => {}, bind: () => key => key },
+  }) }
+  new MutationObserver((_, observer) => {
+    observer.disconnect()
+    const grouped = measure()
+    dispose()
+    const restored = measure()
+    const passed = grouped[0] > 0 && native.every((indent, i) =>
+      grouped[i] === indent + grouped[0] && restored[i] === indent)
+    document.querySelector('output').textContent =
+      `${passed ? 'PASS' : 'FAIL'}: native [${native}], grouped [${grouped}], restored [${restored}]`
+  }).observe(tree, { childList: true })
+</script>
+<script src="../lib/client.js"></script>

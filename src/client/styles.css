@@ -7,6 +7,18 @@
   flex-direction: column;
 }
 
+/* DSH 在每个工作区 section 上写入相对整棵树的缩进，子级会覆盖父级的值。
+   分组偏移从根继承，在各自的 section 上与原生缩进相加，只在行上使用结果，
+   使工作区、会话和「展开更多」一起移动，且深层节点不会重复累加偏移。 */
+.wvg-list > [data-wvg-indent],
+.wvg-list > [data-wvg-indent] [role='group'] > * {
+  --wvg-row-indent: calc(var(--wvg-group-indent) + var(--dsh-workspace-indent, 0px));
+}
+
+.wvg-list > [data-wvg-indent] [data-row-key] {
+  --dsh-workspace-indent: var(--wvg-row-indent);
+}
+
 /* 分组标题：沿用官方侧边栏 section 头的 36px 行高 / 14px 三级文字色，
    额外加一个折叠箭头和分组操作按钮。 */
 .wvg-group {
